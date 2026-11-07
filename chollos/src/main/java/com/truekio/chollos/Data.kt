@@ -15,6 +15,7 @@ const val SRC_DEALABS = "DEALABS"
 const val SRC_MYDEALZ = "MYDEALZ"
 const val SRC_JOTT = "JOTT"
 const val SRC_ZALANDO = "ZALANDO"
+const val SRC_WEB = "WEB"
 const val SRC_PCCOMP = "PCCOMP"
 
 val ALL_SOURCES = listOf(SRC_WALLAPOP, SRC_VINTED, SRC_EBAY, SRC_CHOLLOMETRO, SRC_DEALABS, SRC_MYDEALZ, SRC_JOTT)
@@ -56,6 +57,7 @@ fun sourceLabel(s: String) = when (s) {
     SRC_MYDEALZ -> "Mydealz (DE)"
     SRC_JOTT -> "Jott (oficial)"
     SRC_ZALANDO -> "Zalando"
+    SRC_WEB -> "Enlace"
     SRC_PCCOMP -> "PcComponentes"
     else -> s
 }
@@ -93,6 +95,9 @@ data class Item(
     val photos: Int? = null // nº de fotos si la web lo dice
 )
 
+/** Un anuncio concreto que vigilas (compartido desde otra app): avisa si baja de precio o se vende. */
+data class Watch(val url: String, val title: String, val image: String?, val startPrice: Double, val price: Double, val sold: Boolean = false)
+
 data class Deal(
     val item: Item,
     val searchId: String,
@@ -120,6 +125,7 @@ object Store {
     val searches = MutableStateFlow<List<Search>>(emptyList())
     val deals = MutableStateFlow<List<Deal>>(emptyList())
     val saved = MutableStateFlow<List<Deal>>(emptyList())
+    val watches = MutableStateFlow<List<Watch>>(emptyList())
     val intervalMin = MutableStateFlow(15)
     val place = MutableStateFlow(PLACES[0])
     val radiusKm = MutableStateFlow(0) // 0 = sin límite
@@ -143,6 +149,7 @@ object Store {
         radiusKm.value = prefs.getInt("radius", 0)
         orShip.value = prefs.getBoolean("orship", true)
         blocked.value = readStrings(prefs.getString("blocked", null)).toSet()
+        watches.value = readWatches(prefs.getString("watches", "[]") ?: "[]")
         dismissed.value = readStrings(prefs.getString("dismissed", null)).toSet()
         stats.value = runCatching {
             val o = JSONObject(prefs.getString("stats", "{}") ?: "{}")
@@ -236,6 +243,40 @@ object Store {
         prefs.edit().putString("deals", writeDeals(deals.value))
             .putString("dismissed", JSONArray(dismissed.value.toList()).toString()).apply()
     }
+
+    fun addWatch(w: Watch) {
+        if (watches.value.any { it.url == w.url }) return
+        watches.value = listOf(w) + watches.value
+        saveWatches()
+    }
+
+    fun updateWatch(w: Watch) {
+        watches.value = watches.value.map { if (it.url == w.url) w else it }
+        saveWatches()
+    }
+
+    fun removeWatch(w: Watch) {
+        watches.value = watches.value.filter { it.url != w.url }
+        saveWatches()
+    }
+
+    private fun saveWatches() {
+        val a = JSONArray()
+        for (w in watches.value) a.put(JSONObject().apply {
+            put("url", w.url); put("title", w.title); put("image", w.image ?: JSONObject.NULL)
+            put("start", w.startPrice); put("price", w.price); put("sold", w.sold)
+        })
+        prefs.edit().putString("watches", a.toString()).apply()
+    }
+
+    private fun readWatches(raw: String): List<Watch> = runCatching {
+        val a = JSONArray(raw)
+        (0 until a.length()).map {
+            val o = a.getJSONObject(it)
+            Watch(o.getString("url"), o.optString("title"), if (o.isNull("image")) null else o.optString("image"),
+                o.optDouble("start", 0.0), o.optDouble("price", 0.0), o.optBoolean("sold"))
+        }
+    }.getOrDefault(emptyList())
 
     fun isDismissed(i: Item) = "${i.source}:${i.id}" in dismissed.value
 

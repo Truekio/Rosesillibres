@@ -559,3 +559,36 @@ object PcComponentes {
         return out.values.toList()
     }
 }
+
+/** Lee una página de producto cualquiera: título, foto, precio (JSON-LD, metadatos o datos de la propia página) y si está agotado. */
+data class Page(val title: String, val price: Double?, val image: String?, val soldOut: Boolean, val gone: Boolean)
+
+object PageReader {
+    private fun meta(html: String, name: String): String? {
+        val n = Regex.escape(name)
+        val a = Regex("""<meta[^>]+(?:property|name)=["']$n["'][^>]*content=["']([^"']*)["']""", RegexOption.IGNORE_CASE).find(html)
+        val b = Regex("""<meta[^>]+content=["']([^"']*)["'][^>]*(?:property|name)=["']$n["']""", RegexOption.IGNORE_CASE).find(html)
+        return (a ?: b)?.groupValues?.get(1)?.let { android.text.Html.fromHtml(it, 0).toString().trim() }?.takeIf { it.isNotEmpty() }
+    }
+
+    private fun num(t: String): Double? {
+        val s = t.trim()
+        val v = if (s.contains(',') && s.contains('.')) s.replace(".", "").replace(",", ".") else s.replace(",", ".")
+        return v.toDoubleOrNull()?.takeIf { it > 0 }
+    }
+
+    fun read(url: String): Page {
+        val r = http(url, mapOf("Accept" to "text/html,application/xhtml+xml"))
+        if (r.code == 404 || r.code == 410) return Page("", null, null, soldOut = false, gone = true)
+        if (r.code != 200) error("HTTP ${r.code}")
+        val b = r.body
+        val title = meta(b, "og:title") ?: Regex("<title>(.*?)</title>", RegexOption.DOT_MATCHES_ALL).find(b)?.groupValues?.get(1)
+            ?.let { android.text.Html.fromHtml(it, 0).toString().trim() } ?: ""
+        val price = Regex(""""price"\s*:\s*"?([0-9][0-9.,]*)"?""").findAll(b).mapNotNull { num(it.groupValues[1]) }.firstOrNull()
+            ?: (meta(b, "product:price:amount") ?: meta(b, "og:price:amount"))?.let { num(it) }
+            ?: Regex("""itemprop=["']price["'][^>]*content=["']([0-9][0-9.,]*)["']""").find(b)?.groupValues?.get(1)?.let { num(it) }
+            ?: Regex(""""price"\s*:\s*\{[^}]*?"amount"\s*:\s*([0-9.]+)""").find(b)?.groupValues?.get(1)?.let { num(it) }
+        val sold = Regex("""availability["']?\s*:\s*["'][^"']*(SoldOut|OutOfStock|Discontinued)""", RegexOption.IGNORE_CASE).containsMatchIn(b)
+        return Page(title, price, meta(b, "og:image"), sold, false)
+    }
+}

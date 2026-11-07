@@ -31,6 +31,21 @@ object Checker {
         appScope.launch { run(app) }
     }
 
+    /** Empieza a vigilar un anuncio compartido desde otra app. */
+    fun watch(ctx: Context, url: String) {
+        val app = ctx.applicationContext
+        appScope.launch {
+            Store.init(app)
+            fun toast(t: String) { android.os.Handler(android.os.Looper.getMainLooper()).post { android.widget.Toast.makeText(app, t, android.widget.Toast.LENGTH_LONG).show() } }
+            toast("Leyendo el anuncio…")
+            val page = runCatching { withContext(Dispatchers.IO) { PageReader.read(url) } }.getOrElse { toast("No he podido abrir el enlace: ${it.message}"); return@launch }
+            val price = page.price
+            if (price == null) { toast("No he podido leer el precio de esa página"); return@launch }
+            Store.addWatch(Watch(url, page.title.ifBlank { url }, page.image, price, price))
+            toast("Vigilando: ${page.title.take(40)} · ${fmt(price)}")
+        }
+    }
+
     /** Palabras que delatan anuncios que no sirven (piezas, cajas vacías, compras...). */
     private val junk = listOf(
         "para piezas", "piezas", "despiece", "averiad", "roto", "rota ", "no funciona", "solo caja", "caja vacía",
@@ -145,6 +160,22 @@ object Checker {
                         Store.saveSeen(key, seen + fresh.map { it.id })
                         delay(Random.nextLong(800, 2500)) // pausa para no parecer un bot
                     }
+                }
+                for (w in Store.watches.value.filter { !it.sold }) {
+                    val pg = runCatching { PageReader.read(w.url) }.getOrNull() ?: continue
+                    val now = System.currentTimeMillis()
+                    val item = Item("watch_${w.url.hashCode()}", SRC_WEB, w.title, w.price, w.url, w.image)
+                    val np = pg.price
+                    if (pg.gone || pg.soldOut) {
+                        Store.updateWatch(w.copy(sold = true))
+                        newDeals += Deal(item, "watch", "Anuncio vigilado", "Ya no está disponible (vendido o retirado)", now)
+                    } else if (np != null && np < w.price - 0.009) {
+                        Store.updateWatch(w.copy(price = np))
+                        newDeals += Deal(item.copy(price = np), "watch", "Anuncio vigilado", "Bajó de ${fmt(w.price)} a ${fmt(np)}", now)
+                    } else if (np != null && np != w.price) {
+                        Store.updateWatch(w.copy(price = np))
+                    }
+                    delay(1000)
                 }
             }
             found = newDeals.size

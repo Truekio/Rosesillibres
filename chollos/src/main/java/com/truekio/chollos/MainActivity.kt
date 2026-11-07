@@ -120,11 +120,30 @@ private val lightScheme = lightColorScheme(
 )
 
 class MainActivity : ComponentActivity() {
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleShare(intent)
+    }
+
+    /** Un enlace compartido desde Wallapop, Vinted, el navegador... pasa a vigilarse. */
+    private fun handleShare(i: Intent?) {
+        if (i?.action != Intent.ACTION_SEND) return
+        val text = i.getStringExtra(Intent.EXTRA_TEXT) ?: return
+        val url = Regex("https?://\\S+").find(text)?.value?.trimEnd('.', ',', ')') ?: run {
+            android.widget.Toast.makeText(this, "No he encontrado ningún enlace", android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        i.action = null // para no repetirlo al girar la pantalla
+        Checker.watch(this, url)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         Store.init(this)
         Scheduler.ensure(this)
+        handleShare(intent)
         setContent {
             MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkScheme else lightScheme) {
                 val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
@@ -312,14 +331,15 @@ private fun SearchesScreen() {
     val scope = rememberCoroutineScope()
     val searches by Store.searches.collectAsState()
     val stats by Store.stats.collectAsState()
+    val watches by Store.watches.collectAsState()
     var catFilter by remember { mutableStateOf("*") }
     var adding by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Search?>(null) }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             Header("Búsquedas", if (searches.isEmpty()) "" else "${searches.size} activas")
-            if (searches.isEmpty()) {
-                Empty("Nada que vigilar", "Pulsa «Nueva» y escribe un producto corto, por ejemplo «zapatillas on». Los filtros (talla, precio) se ajustan después.")
+            if (searches.isEmpty() && watches.isEmpty()) {
+                Empty("Nada que vigilar", "Pulsa «Nueva» y escribe un producto corto, por ejemplo «zapatillas on». También puedes compartir un anuncio de Wallapop o Vinted a Chollos para vigilar su precio.")
             } else {
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp, 4.dp, 12.dp, 96.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     val cats = searches.map { it.category }.distinct()
@@ -349,6 +369,23 @@ private fun SearchesScreen() {
                                     Store.forget(s.id)
                                     Store.setSearches(searches.filter { it.id != s.id })
                                 }) { Icon(Icons.Default.Close, "Borrar") }
+                            }
+                        }
+                    }
+                    if (watches.isNotEmpty()) {
+                        item { Text("Anuncios vigilados", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, start = 4.dp)) }
+                        items(watches, key = { it.url }) { w ->
+                            Card(Modifier.fillMaxWidth().clickable { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(w.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }) {
+                                Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    if (w.image != null) AsyncImage(w.image, null, Modifier.size(56.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
+                                    Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                                        Text(w.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium)
+                                        val diff = if (w.price < w.startPrice) " · antes ${Checker.fmt(w.startPrice)}" else ""
+                                        Text(if (w.sold) "Ya no está disponible" else "${Checker.fmt(w.price)}$diff", fontSize = 13.sp,
+                                            color = if (w.sold) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.tertiary)
+                                    }
+                                    IconButton(onClick = { Store.removeWatch(w) }) { Icon(Icons.Default.Close, "Dejar de vigilar") }
+                                }
                             }
                         }
                     }
