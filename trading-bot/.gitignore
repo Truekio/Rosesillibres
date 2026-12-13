@@ -1,0 +1,4 @@
+bot.log
+.env
+STOP
+__pycache__/
